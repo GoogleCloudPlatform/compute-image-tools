@@ -83,8 +83,26 @@ function Update-WindowsLicense {
     Invoke-ExternalCommand -cmd "${env:ProgramFiles}\Google\Compute Engine\sysprep\activate_instance.ps1" -errorStr 'Failed to refresh Windows license'
 }
 
+function Config-StorNvmeTimeout {
+    # Increase the inbox StorNVMe driver I/O timeout from the default 10 seconds
+    # to 240 seconds to tolerate transient NVMe controller resets.
+    $stornvme_path = 'HKLM:\SYSTEM\CurrentControlSet\Services\stornvme'
+    if (-not (Test-Path $stornvme_path)) {
+        Write-LogInfo 'stornvme service not found, skipping IoTimeoutValue configuration'
+        return
+    }
+    Write-LogInfo 'Setting stornvme IoTimeoutValue to 240 seconds'
+    $stornvme_params_path = "$stornvme_path\Parameters"
+    if (-not (Test-Path $stornvme_params_path)) {
+        New-Item -Path $stornvme_params_path | Out-Null
+    }
+    New-ItemProperty -Path $stornvme_params_path -Name IoTimeoutValue -Value 240 -PropertyType DWord -Force | Out-Null
+}
+
 function Config-Sys {
     Enable-EmsAccess
+
+    Config-StorNvmeTimeout
 
     Config-NetSvc
 

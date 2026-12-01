@@ -522,6 +522,17 @@ function Change-InstanceProperties {
   }
   New-ItemProperty -Path $vioscsi_path -Name EnableQueryAccessAlignment -Value 1 -PropertyType DWord -Force
 
+  # Increase the inbox StorNVMe driver I/O timeout from the default 10 seconds
+  # to 240 seconds to tolerate transient NVMe controller resets.
+  $stornvme_path = 'HKLM:\SYSTEM\CurrentControlSet\Services\stornvme'
+  if (Test-Path $stornvme_path) {
+    $stornvme_params_path = "$stornvme_path\Parameters"
+    if (-not (Test-Path $stornvme_params_path)) {
+      New-Item -Path $stornvme_params_path
+    }
+    New-ItemProperty -Path $stornvme_params_path -Name IoTimeoutValue -Value 240 -PropertyType DWord -Force
+  }
+
   # Change SanPolicy. Setting is persistent even after sysprep. This helps in
   # ensuring all attached disks are online when instance is built.
   $san_policy = 'san policy=OnlineAll' | diskpart | Select-String 'San Policy'
