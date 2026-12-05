@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -28,6 +29,7 @@ import (
 
 	daisy "github.com/GoogleCloudPlatform/compute-daisy"
 	computeAlpha "google.golang.org/api/compute/v0.alpha"
+	"google.golang.org/api/option"
 
 	"github.com/GoogleCloudPlatform/compute-image-tools/gce_image_publish/publish"
 )
@@ -38,6 +40,7 @@ var (
 	sourceVersion    = flag.String("source_version", "v"+time.Now().UTC().Format("20060102"), "version on source image")
 	sourceGCS        = flag.String("source_gcs_path", "", "GCS path to source images from, should not be used with source_project, will override SourceGCSPath in template")
 	sourceProject    = flag.String("source_project", "", "project to source images from, should not be used with source_gcs_path, will override SourceProject in template")
+	arRepo           = flag.String("ar_repo", "", "Artifact Registry repository (projects/<project>/locations/<location>/repositories/<repository>) to create images from; with -source_gcs_path, tarballs are uploaded there first; will override ArtifactRegistryRepo in template")
 	publishVersion   = flag.String("publish_version", "", "version for published image if different from source")
 	publishProject   = flag.String("publish_project", "", "project to publish images to, will override PublishProject in template")
 	dateVersion      = flag.Bool("date_version", false, "will use vYYYYMMDD for publish version, should not be used with -publish_version")
@@ -112,6 +115,30 @@ func checkError(errors chan error) {
 		}
 	default:
 		return
+	}
+}
+
+// credentialsFileOption authenticates with the credentials file at path, using
+// the credentials type from the file's "type" field. It accepts the same types
+// as Daisy's -oauth handling. External account and impersonated service account
+// files can point at token URLs, which is fine here because the file is chosen
+// by whoever runs the tool.
+func credentialsFileOption(path string) (option.ClientOption, error) {
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var credentials struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(contents, &credentials); err != nil {
+		return nil, fmt.Errorf("reading credentials file %s: %v", path, err)
+	}
+	switch credentialsType := option.CredentialsType(credentials.Type); credentialsType {
+	case option.ServiceAccount, option.AuthorizedUser, option.ImpersonatedServiceAccount, option.ExternalAccount:
+		return option.WithAuthCredentialsJSON(credentialsType, contents), nil
+	default:
+		return nil, fmt.Errorf("credentials file %s has unsupported type %q", path, credentials.Type)
 	}
 }
 
@@ -197,13 +224,14 @@ func main() {
 		var p *publish.Publish
 		if err == nil {
 			p, err = publish.CreateDirectPublish(*sourceVersion, *publishVersion, &publish.Publish{
-				Name:            *imagePrefix,
-				WorkProject:     *workProject,
-				SourceProject:   *sourceProject,
-				SourceGCSPath:   *sourceGCS,
-				PublishProject:  *publishProject,
-				ComputeEndpoint: *ce,
-				DeleteAfter:     *deleteAfter,
+				Name:                 *imagePrefix,
+				WorkProject:          *workProject,
+				SourceProject:        *sourceProject,
+				SourceGCSPath:        *sourceGCS,
+				ArtifactRegistryRepo: *arRepo,
+				PublishProject:       *publishProject,
+				ComputeEndpoint:      *ce,
+				DeleteAfter:          *deleteAfter,
 				Images: []*publish.Image{
 					{
 						Prefix:                             *imagePrefix,
@@ -234,6 +262,9 @@ func main() {
 				fmt.Println(loadErr)
 				errs = append(errs, loadErr)
 				continue
+			}
+			if *arRepo != "" {
+				p.ArtifactRegistryRepo = *arRepo
 			}
 			publishes = append(publishes, p)
 		}
@@ -288,6 +319,23 @@ func main() {
 		c = strings.ToLower(c)
 		if c != "y" && c != "yes" {
 			return
+		}
+	}
+
+	// Upload tarballs to Artifact Registry before any image is created from them.
+	var uploadOptions []option.ClientOption
+	if *oauth != "" {
+		credentials, err := credentialsFileOption(*oauth)
+		if err != nil {
+			errors <- fmt.Errorf("Artifact Registry upload error: %v", err)
+			checkError(errors)
+		}
+		uploadOptions = append(uploadOptions, credentials)
+	}
+	for _, publishConfig := range publishes {
+		if err := publishConfig.UploadToArtifactRegistry(ctx, uploadOptions...); err != nil {
+			errors <- fmt.Errorf("Artifact Registry upload error: %v", err)
+			checkError(errors)
 		}
 	}
 

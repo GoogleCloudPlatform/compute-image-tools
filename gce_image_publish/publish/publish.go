@@ -49,6 +49,10 @@ type Publish struct {
 	SourceProject string `json:",omitempty"`
 	// GCS path to source images from, should not be used with SourceProject.
 	SourceGCSPath string `json:",omitempty"`
+	// Artifact Registry repository to create images from, in the form
+	// projects/<project>/locations/<location>/repositories/<repository>.
+	// If SourceGCSPath is also set, tarballs are uploaded there first.
+	ArtifactRegistryRepo string `json:",omitempty"`
 	// Project to publish images to.
 	PublishProject string `json:",omitempty"`
 	// Optional compute endpoint override
@@ -81,6 +85,8 @@ type Publish struct {
 	toUndeprecate []string
 
 	rolloutPolicy []string
+
+	toUpload []tarballUpload
 
 	imagesCache map[string][]*computeAlpha.Image
 }
@@ -175,11 +181,8 @@ func createDirectPublish(sourceVersion, publishVersion string, p *Publish, md gc
 	if p.PublishProject == "" {
 		return nil, fmt.Errorf("-publish_project must be set with -direct_publish")
 	}
-	if p.SourceProject == "" && p.SourceGCSPath == "" {
-		return nil, fmt.Errorf("one of -source_project or -source_gcs_path must be set with -direct_publish")
-	}
-	if p.SourceProject != "" && p.SourceGCSPath != "" {
-		return nil, fmt.Errorf("only one of -source_project or -source_gcs_path should be set")
+	if err := p.validateSource(); err != nil {
+		return nil, fmt.Errorf("-direct_publish: %v", err)
 	}
 	if len(p.Images) != 1 {
 		return nil, fmt.Errorf("exactly one image must be set with -direct_publish")
@@ -337,6 +340,15 @@ func (p *Publish) PublishCreateWorkflows(ctx context.Context, varMap map[string]
 		printList(p.toCreate)
 	}
 
+	if len(p.toUpload) > 0 {
+		fmt.Printf("  The following tarballs will be uploaded to %q:\n", p.ArtifactRegistryRepo)
+		var uploads []string
+		for _, upload := range p.toUpload {
+			uploads = append(uploads, fmt.Sprintf("%s -> %s", upload.gcsPath, upload.versionName()))
+		}
+		printList(uploads)
+	}
+
 	if len(p.toDeprecate) > 0 {
 		fmt.Printf("  The following images will be deprecated in %q:\n", p.PublishProject)
 		printList(p.toDeprecate)
@@ -375,6 +387,51 @@ func (p *Publish) CreateWorkflows(ctx context.Context, varMap map[string]string,
 // ------------------ private methods -------------------------
 
 const gcsImageObj = "root.tar.gz"
+
+// publishName returns the name of the image published for img.
+func (p *Publish) publishName(img *Image) string {
+	if p.publishVersion == "" {
+		return img.Prefix
+	}
+	return fmt.Sprintf("%s-%s", img.Prefix, p.publishVersion)
+}
+
+// sourceName returns the name of the source image or tarball for img.
+func (p *Publish) sourceName(img *Image) string {
+	if p.sourceVersion == "" {
+		return img.Prefix
+	}
+	return fmt.Sprintf("%s-%s", img.Prefix, p.sourceVersion)
+}
+
+// gcsSourcePath returns the GCS path of the image tarball for sourceName.
+func (p *Publish) gcsSourcePath(sourceName string, noRoot bool) string {
+	sourceGCSPath := strings.TrimRight(p.SourceGCSPath, "/")
+	if noRoot {
+		return fmt.Sprintf("%s/%s.tar.gz", sourceGCSPath, sourceName)
+	}
+	return fmt.Sprintf("%s/%s/%s", sourceGCSPath, sourceName, gcsImageObj)
+}
+
+// validateSource checks that the image source settings are consistent.
+func (p *Publish) validateSource() error {
+	if p.SourceProject != "" && p.SourceGCSPath != "" {
+		return errors.New("only one of SourceProject or SourceGCSPath should be set")
+	}
+	if p.SourceProject != "" && p.ArtifactRegistryRepo != "" {
+		return errors.New("only one of SourceProject or ArtifactRegistryRepo should be set")
+	}
+	if p.SourceProject == "" && p.SourceGCSPath == "" && p.ArtifactRegistryRepo == "" {
+		return errors.New("neither SourceProject, SourceGCSPath or ArtifactRegistryRepo was set")
+	}
+	if p.ArtifactRegistryRepo != "" && !artifactRegistryRepoRegex.MatchString(p.ArtifactRegistryRepo) {
+		return fmt.Errorf("ArtifactRegistryRepo %q must be in the form projects/<project>/locations/<location>/repositories/<repository>", p.ArtifactRegistryRepo)
+	}
+	if p.ArtifactRegistryRepo != "" && p.SourceGCSPath != "" && !strings.HasPrefix(p.SourceGCSPath, "gs://") {
+		return fmt.Errorf("SourceGCSPath %q must be a gs:// path to upload tarballs to ArtifactRegistryRepo", p.SourceGCSPath)
+	}
+	return nil
+}
 
 func publishDetermination(img *Image, environment string, rolloutStartTime time.Time) ([]string, error) {
 	if !strings.EqualFold(environment, "prod") {
@@ -433,14 +490,8 @@ func publishImage(p *Publish, img *Image, pubImgs []*computeAlpha.Image, skipDup
 		return nil, nil, nil, errors.New("cannot set both skipDuplicates and replace")
 	}
 
-	publishName := img.Prefix
-	if p.publishVersion != "" {
-		publishName = fmt.Sprintf("%s-%s", publishName, p.publishVersion)
-	}
-	sourceName := img.Prefix
-	if p.sourceVersion != "" {
-		sourceName = fmt.Sprintf("%s-%s", sourceName, p.sourceVersion)
-	}
+	publishName := p.publishName(img)
+	sourceName := p.sourceName(img)
 
 	var ds *computeAlpha.DeprecationStatus
 	if img.ObsoleteDate != nil {
@@ -473,22 +524,20 @@ func publishImage(p *Publish, img *Image, pubImgs []*computeAlpha.Image, skipDup
 		GuestOsFeatures: img.GuestOsFeatures,
 	}
 
-	var source string
-	if p.SourceProject != "" && p.SourceGCSPath != "" {
-		return nil, nil, nil, errors.New("only one of SourceProject or SourceGCSPath should be set")
+	if err := p.validateSource(); err != nil {
+		return nil, nil, nil, err
 	}
-	if p.SourceProject != "" {
-		source = fmt.Sprintf("projects/%s/global/images/%s", p.SourceProject, sourceName)
-		ci.Image.SourceImage = source
-	} else if p.SourceGCSPath != "" {
-		if noRoot {
-			source = fmt.Sprintf("%s/%s.tar.gz", p.SourceGCSPath, sourceName)
-		} else {
-			source = fmt.Sprintf("%s/%s/%s", p.SourceGCSPath, sourceName, gcsImageObj)
+	switch {
+	case p.ArtifactRegistryRepo != "":
+		upload, err := p.newTarballUpload(img, noRoot)
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		ci.Image.RawDisk = &computeAlpha.ImageRawDisk{Source: source}
-	} else {
-		return nil, nil, nil, errors.New("neither SourceProject or SourceGCSPath was set")
+		ci.Image.RawDisk = &computeAlpha.ImageRawDisk{Source: upload.versionName()}
+	case p.SourceProject != "":
+		ci.Image.SourceImage = fmt.Sprintf("projects/%s/global/images/%s", p.SourceProject, sourceName)
+	case p.SourceGCSPath != "":
+		ci.Image.RawDisk = &computeAlpha.ImageRawDisk{Source: p.gcsSourcePath(sourceName, noRoot)}
 	}
 	cis := &daisy.CreateImages{ImagesAlpha: []*daisy.ImageAlpha{&ci}}
 
@@ -725,6 +774,16 @@ func (p *Publish) populateWorkflow(ctx context.Context, w *daisy.Workflow, pubIm
 
 	if err := populateSteps(w, img.Prefix, createImages, deprecateImages, deleteResources); err != nil {
 		return err
+	}
+
+	// Images created from Artifact Registry need their tarball uploaded from
+	// GCS before the workflows run.
+	if createImages != nil && p.ArtifactRegistryRepo != "" && p.SourceGCSPath != "" {
+		upload, err := p.newTarballUpload(img, noRoot)
+		if err != nil {
+			return err
+		}
+		p.toUpload = append(p.toUpload, upload)
 	}
 
 	p.createPrintOut(createImages)

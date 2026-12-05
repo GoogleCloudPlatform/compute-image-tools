@@ -229,6 +229,36 @@ func TestPublishImage(t *testing.T) {
 			},
 		},
 		{
+			desc:    "ArtifactRegistryRepo with SourceGCSPath publishes from Artifact Registry",
+			p:       &Publish{ArtifactRegistryRepo: testArtifactRegistryRepo, SourceGCSPath: "gs://bar-project-path", PublishProject: "foo-project", sourceVersion: "3", publishVersion: "3"},
+			img:     &Image{Prefix: "foo", Family: "foo-family"},
+			pubImgs: []*computeAlpha.Image{},
+			wantCI: &daisy.CreateImages{
+				ImagesAlpha: []*daisy.ImageAlpha{
+					{
+						ImageBase: daisy.ImageBase{Resource: daisy.Resource{Project: "foo-project", NoCleanup: true, RealName: "foo-3"}},
+						Image: computeAlpha.Image{
+							Name:    "foo-3",
+							Family:  "foo-family",
+							RawDisk: &computeAlpha.ImageRawDisk{Source: testArtifactRegistryRepo + "/packages/foo-family/versions/3"},
+						},
+					},
+				},
+			},
+		},
+		{
+			desc:    "both ArtifactRegistryRepo and SourceProject set",
+			p:       &Publish{ArtifactRegistryRepo: testArtifactRegistryRepo, SourceProject: "bar-project", publishVersion: "3"},
+			img:     &Image{Prefix: "foo", Family: "foo-family"},
+			wantErr: true,
+		},
+		{
+			desc:    "ArtifactRegistryRepo without publish version",
+			p:       &Publish{ArtifactRegistryRepo: testArtifactRegistryRepo},
+			img:     &Image{Prefix: "foo", Family: "foo-family"},
+			wantErr: true,
+		},
+		{
 			desc:    "both SourceGCSPath and SourceProject set",
 			p:       &Publish{SourceGCSPath: "gs://bar-project-path", SourceProject: "bar-project"},
 			img:     &Image{},
@@ -1194,6 +1224,9 @@ func TestCreateDirectPublishErrors(t *testing.T) {
 		{"empty publish project", &Publish{SourceProject: "source-project", Images: []*Image{{Prefix: "prefix", Family: "family"}}}},
 		{"missing source project and source GCS path", &Publish{PublishProject: "pub-project", Images: []*Image{{Prefix: "prefix", Family: "family"}}}},
 		{"both source project and source GCS path set", &Publish{PublishProject: "pub-project", SourceProject: "source-project", SourceGCSPath: "gs://bucket/path", Images: []*Image{{Prefix: "prefix", Family: "family"}}}},
+		{"both source project and Artifact Registry repo set", &Publish{PublishProject: "pub-project", SourceProject: "source-project", ArtifactRegistryRepo: testArtifactRegistryRepo, Images: []*Image{{Prefix: "prefix", Family: "family"}}}},
+		{"invalid Artifact Registry repo", &Publish{PublishProject: "pub-project", ArtifactRegistryRepo: "us-generic.pkg.dev/p/gce-images", Images: []*Image{{Prefix: "prefix", Family: "family"}}}},
+		{"Artifact Registry repo with a non-gs:// GCS path", &Publish{PublishProject: "pub-project", ArtifactRegistryRepo: testArtifactRegistryRepo, SourceGCSPath: "https://storage.googleapis.com/bucket/path", Images: []*Image{{Prefix: "prefix", Family: "family"}}}},
 		{"no images", &Publish{PublishProject: "pub-project", SourceProject: "source-project", Images: []*Image{}}},
 		{"multiple images", &Publish{PublishProject: "pub-project", SourceProject: "source-project", Images: []*Image{{Prefix: "prefix", Family: "family"}, {Prefix: "prefix", Family: "family"}}}},
 		{"empty image prefix", &Publish{PublishProject: "pub-project", SourceProject: "source-project", Images: []*Image{{Family: "family"}}}},
@@ -1207,6 +1240,13 @@ func TestCreateDirectPublishErrors(t *testing.T) {
 				t.Errorf("CreateDirectPublish() with %s: expected error, got nil", tt.name)
 			}
 		})
+	}
+}
+
+func TestCreateDirectPublishArtifactRegistry(t *testing.T) {
+	publishConfig := &Publish{WorkProject: "work-project", PublishProject: "publish-project", ArtifactRegistryRepo: testArtifactRegistryRepo, Images: []*Image{{Prefix: "prefix", Family: "family"}}}
+	if _, err := CreateDirectPublish("sv", "pv", publishConfig); err != nil {
+		t.Errorf("CreateDirectPublish() with only -ar_repo as source got unexpected error: %v", err)
 	}
 }
 

@@ -20,8 +20,8 @@ cloud.google.com/go/storage v1.70.0 h1:LQNHn0rRF94jVFfF3e416IzdQqIufa5GfF6HilQxb
 cloud.google.com/go/storage v1.70.0/go.mod h1:W84cNa070TZIegvTW67CBY+f5rxux8EJMb7YyiHdrls=
 cloud.google.com/go/trace v1.16.0 h1:GmQovzFc5F0CNfl0VLgL64aoTtu7xsM0YajW2GlG9+E=
 cloud.google.com/go/trace v1.16.0/go.mod h1:r+bdAn16dKLSV1G2D5v3e58IlQlizfxWrUfjx7kM7X0=
-github.com/GoogleCloudPlatform/compute-daisy v0.0.0-20261102231925-3fcd040ebac3 h1:fNF9uutlvlCawj0R5B/xpBeMeuMqJJ4o75LD3yoKuew=
-github.com/GoogleCloudPlatform/compute-daisy v0.0.0-20261102231925-3fcd040ebac3/go.mod h1:mdV7KAjmk7qVeSW2/RXNmxOr8AYuXG/YE+9BTGRCovc=
+github.com/GoogleCloudPlatform/compute-daisy v0.0.0-20261203232736-d3e28d231a6e h1:PnW+fI6Cg94fEW4+GTfGr4ZBAK8EHR4VY6HMrPCHe9M=
+github.com/GoogleCloudPlatform/compute-daisy v0.0.0-20261203232736-d3e28d231a6e/go.mod h1:mdV7KAjmk7qVeSW2/RXNmxOr8AYuXG/YE+9BTGRCovc=
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric v0.62.0 h1:5y2LR2pripbccOte6BpZ+guv5O5W0OQIfKvUYZrGaAQ=
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric v0.62.0/go.mod h1:b3f7EifFRqkVt142USoGIP62uUeZm7ALCPrs1ZjWXYo=
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/cloudmock v0.62.0 h1:tRsXhJnn0w0TNwJpVrB94wsrimzjWKFzdQlUhRdNUzc=
