@@ -1,6 +1,7 @@
 timeout: 4500s
 
 options:
+  logging: CLOUD_LOGGING_ONLY
   env:
   - GO111MODULE=auto
   - GOPROXY=https://proxy.golang.org
