@@ -4,6 +4,9 @@
   project, the 'environment' variable can be used to publish to 'test', 'prod'
   DeleteAfter is set to 180 days for all environments other than prod where no
   time period is set.
+  SUSPEND_SAFE_FPR states that the image kernel has the page_reporting
+  suspend fix (CVE-2026-74481), kernel 4.18.0-553.196.1.el8_10 or newer.
+  Never publish an image with an older kernel using this template.
 */}}
 {
   "Name": "rhel-8-lvm-byos",
@@ -35,7 +38,7 @@
   "ComputeEndpoint": {{$endpoint}},
   "DeleteAfter": {{$delete_after}},
   {{- end}}
-  {{$guest_features := `["UEFI_COMPATIBLE", "VIRTIO_SCSI_MULTIQUEUE", "SEV_CAPABLE", "SEV_SNP_CAPABLE", "SEV_LIVE_MIGRATABLE", "SEV_LIVE_MIGRATABLE_V2", "GVNIC", "IDPF"]` -}}
+  {{$guest_features := `["UEFI_COMPATIBLE", "VIRTIO_SCSI_MULTIQUEUE", "SEV_CAPABLE", "SEV_SNP_CAPABLE", "SEV_LIVE_MIGRATABLE", "SEV_LIVE_MIGRATABLE_V2", "GVNIC", "IDPF", "SUSPEND_SAFE_FPR"]` -}}
   {{$time := trimPrefix .publish_version "v"}}
   "Images": [
     {
