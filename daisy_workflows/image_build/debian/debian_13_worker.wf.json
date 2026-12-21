@@ -15,7 +15,8 @@
       "IncludeWorkflow": {
         "Path": "./debian_13_fai.wf.json",
         "Vars": {
-          "build_date": "${build_date}"
+          "build_date": "${build_date}",
+          "image_name_prefix": "debian-13-worker-tmp-${ID}-"
         }
       }
     },
@@ -23,7 +24,7 @@
       "CreateDisks": [
         {
           "Name": "disk-worker",
-          "SourceImage": "debian-13-v${build_date}",
+          "SourceImage": "debian-13-worker-tmp-${ID}-${build_date}",
           "Type": "pd-ssd"
         }
       ]
@@ -58,7 +59,7 @@
     "cleanup-resources": {
       "DeleteResources": {
         "Instances": ["inst-worker"],
-        "Images": ["debian-13-v${build_date}"]
+        "Images": ["debian-13-worker-tmp-${ID}-${build_date}"]
       }
     },
     "export-image": {

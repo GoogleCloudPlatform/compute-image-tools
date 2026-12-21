@@ -15,7 +15,8 @@
       "IncludeWorkflow": {
         "Path": "./debian_12_arm64.wf.json",
         "Vars": {
-          "build_date": "${build_date}"
+          "build_date": "${build_date}",
+          "image_name_prefix": "debian-12-worker-arm64-tmp-${ID}-"
         }
       }
     },
@@ -23,7 +24,7 @@
       "CreateDisks": [
         {
           "Name": "disk-worker",
-          "SourceImage": "debian-12-arm64-v${build_date}",
+          "SourceImage": "debian-12-worker-arm64-tmp-${ID}-${build_date}",
           "Type": "pd-ssd"
         }
       ]
@@ -58,7 +59,7 @@
     "cleanup-resources": {
       "DeleteResources": {
         "Instances": ["inst-worker"],
-        "Images": ["debian-12-arm64-v${build_date}"]
+        "Images": ["debian-12-worker-arm64-tmp-${ID}-${build_date}"]
       }
     },
     "export-image": {

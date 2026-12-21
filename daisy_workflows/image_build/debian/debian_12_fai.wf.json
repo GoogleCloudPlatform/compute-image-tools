@@ -20,6 +20,10 @@
     "publish_project": {
       "Value": "${PROJECT}",
       "Description": "A project to publish the resulting image to."
+    },
+    "image_name_prefix": {
+      "Value": "debian-12-v",
+      "Description": "Prefix of the created image name, which is <image_name_prefix><build_date>. Callers that delete the image again (e.g. the worker build) pass a run-unique prefix so that an image left behind by an aborted run cannot block a rerun."
     }
   },
   "Steps": {
@@ -47,7 +51,7 @@
     "create-image": {
       "CreateImages": [
         {
-          "Name": "debian-12-v${build_date}",
+          "Name": "${image_name_prefix}${build_date}",
           "RawDisk": {
             "Source": "${OUTSPATH}/root.tar.gz"
           },
