@@ -623,63 +623,114 @@ function Install-DriverPackages {
 function Update-Edge {
   $edge_marker = "$script:components_path\edge_updated.tag"
   if (Test-Path $edge_marker) {
-    Write-Host 'Microsoft Edge update already attempted, skipping.'
+    Write-Host 'Microsoft Edge update already completed, skipping.'
     return
   }
 
   $edge_path = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
   $edge_update_exe = 'C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe'
-  $attempts = 0
-  # Check if the Edge update is finished before continuing
-  if (Test-Path $edge_path) {
-    $initial_item = Get-Item $edge_path
-    $initial_version = $initial_item.VersionInfo.ProductVersion
-    $initial_write_time = $initial_item.LastWriteTime
+  if (-not (Test-Path $edge_path)) {
+    return
+  }
 
-    if ($initial_write_time -lt (Get-Date).AddMonths(-1)) {
-      Write-Host "Microsoft Edge version: $initial_version with a last write time of $initial_write_time"
-      foreach ($svc in @('edgeupdate', 'edgeupdatem')) {
-        Set-Service -Name $svc -StartupType Manual -ErrorAction SilentlyContinue
-      }
+  $initial_item = Get-Item $edge_path
+  $initial_version = $initial_item.VersionInfo.ProductVersion
+  $initial_write_time = $initial_item.LastWriteTime
+  $cutoff = (Get-Date).AddMonths(-1)
 
-      foreach ($pattern in @('MicrosoftEdgeUpdateTaskMachineCore*', 'MicrosoftEdgeUpdateTaskMachineUA*')) {
-        $task = Get-ScheduledTask | Where-Object { $_.TaskName -like $pattern }
-        if ($task) {
+  if ($initial_write_time -ge $cutoff) {
+    Write-Host "Microsoft Edge version $initial_version (last write time: $initial_write_time) is already up to date."
+    if (Test-Path $script:components_path) {
+      New-Item -Path $edge_marker -ItemType File -Force | Out-Null
+    }
+    return
+  }
+
+  Write-Host "Microsoft Edge version: $initial_version with a last write time of $initial_write_time"
+  foreach ($svc in @('edgeupdate', 'edgeupdatem')) {
+    Set-Service -Name $svc -StartupType Manual -ErrorAction SilentlyContinue
+  }
+
+  $max_retries = 2
+  $max_polls_per_retry = 40  # 40 * 15s = 10 minutes
+  $updated = $false
+
+  for ($retry = 1; $retry -le $max_retries; $retry++) {
+    Write-Host "Starting Microsoft Edge update attempt $retry of $max_retries."
+    foreach ($pattern in @('MicrosoftEdgeUpdateTaskMachineCore*', 'MicrosoftEdgeUpdateTaskMachineUA*')) {
+      $task = Get-ScheduledTask | Where-Object { $_.TaskName -like $pattern }
+      if ($task) {
+        try {
           Start-ScheduledTask -TaskName $task.TaskName
           Write-Host "Started $($task.TaskName)."
         }
-        else {
-          Write-Host "Microsoft Edge updater task $pattern not present."
+        catch {
+          Write-Host "Could not start $($task.TaskName): $($_.Exception.Message)"
         }
       }
-
-      if (Test-Path $edge_update_exe) {
-        Start-Process -FilePath $edge_update_exe -ArgumentList '/silent', '/install', 'appguid={56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}&appname=Microsoft%20Edge&needsadmin=True' -WindowStyle Hidden -ErrorAction SilentlyContinue
+      else {
+        Write-Host "Microsoft Edge updater task $pattern not present."
       }
     }
 
-    while ((Get-Item $edge_path).LastWriteTime -lt (Get-Date).AddMonths(-1) -and
-           (Get-Item $edge_path).VersionInfo.ProductVersion -eq $initial_version -and
-           (Get-Item $edge_path).LastWriteTime -eq $initial_write_time) {
-      if ($attempts -ge 12) {
-        Write-Host 'Microsoft Edge updater did not update within 3 minutes; continuing build.'
+    if (Test-Path $edge_update_exe) {
+      Start-Process -FilePath $edge_update_exe -ArgumentList '/silent', '/install', 'appguid={56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}&appname=Microsoft%20Edge&needsadmin=True' -WindowStyle Hidden -ErrorAction SilentlyContinue
+    }
+
+    $exited_early = $false
+    for ($poll = 0; $poll -lt $max_polls_per_retry; $poll++) {
+      $current_item = Get-Item $edge_path -ErrorAction SilentlyContinue
+      if ($current_item -and (
+          $current_item.LastWriteTime -ge $cutoff -or
+          $current_item.VersionInfo.ProductVersion -ne $initial_version -or
+          $current_item.LastWriteTime -ne $initial_write_time)) {
+        $updated = $true
         break
       }
-      if ($attempts -ge 4) {
+
+      if ($poll -ge 4) {
         $active_updaters = Get-Process -Name 'MicrosoftEdgeUpdate', 'setup' -ErrorAction SilentlyContinue |
           Where-Object { $_.Path -like '*\Microsoft\Edge*' }
         if (-not $active_updaters) {
-          Write-Host 'Microsoft Edge updater processes have exited without updating; continuing build.'
+          Write-Host "Microsoft Edge updater processes exited without updating on attempt $retry."
+          $exited_early = $true
           break
         }
       }
+
       Write-Host 'Sleeping for 15 seconds.'
       Start-Sleep -s 15
-      $attempts++
     }
-    Write-Host "Microsoft Edge updater finished; version found: $((Get-Item $edge_path).VersionInfo.ProductVersion)"
+
+    if (-not $updated) {
+      # Re-check once in case the binary swapped during the final sleep.
+      $current_item = Get-Item $edge_path -ErrorAction SilentlyContinue
+      if ($current_item -and (
+          $current_item.LastWriteTime -ge $cutoff -or
+          $current_item.VersionInfo.ProductVersion -ne $initial_version -or
+          $current_item.LastWriteTime -ne $initial_write_time)) {
+        $updated = $true
+      }
+    }
+
+    if ($updated) {
+      break
+    }
+
+    if (-not $exited_early) {
+      Write-Host "Microsoft Edge updater did not update within 10 minutes on attempt $retry."
+    }
   }
 
+  $final_item = Get-Item $edge_path -ErrorAction SilentlyContinue
+  $final_version = if ($final_item) { $final_item.VersionInfo.ProductVersion } else { 'missing' }
+  $final_write_time = if ($final_item) { $final_item.LastWriteTime } else { 'unknown' }
+
+  if (-not $updated) {
+    throw "Microsoft Edge failed to update after $max_retries attempts; version remains $final_version (last write time: $final_write_time)."
+  }
+
+  Write-Host "Microsoft Edge updater finished; version found: $final_version"
   if (Test-Path $script:components_path) {
     New-Item -Path $edge_marker -ItemType File -Force | Out-Null
   }
