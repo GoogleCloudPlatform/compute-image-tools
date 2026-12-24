@@ -1,11 +1,8 @@
 $gs_path = "gs://gce-windows-drivers-public/release/gvnic-gq"
-$destination = "$env:TEMP\gvnic-gq"
+$destination = Join-Path $env:TEMP ('gvnic-gq-' + [System.Guid]::NewGuid().ToString('N'))
 
 Write-Output "Downloading drivers from $gs_path to $destination"
-If (test-path -PathType container $destination) {
-    Remove-Item -Path $destination -Recurse -Force
-}
-New-Item -ItemType Directory -Path $destination
+New-Item -ItemType Directory -Path $destination -ErrorAction Stop | Out-Null
 & 'gcloud' storage cp "${gs_path}/*" $destination
 Write-Output 'Driver download complete.'
 

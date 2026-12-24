@@ -35,6 +35,7 @@ const (
 	rdpStatusFileName       = "rdp_status.txt"
 	rdpScriptFileName       = "rdp_status.ps1"
 	dockerImageListFileName = "docker_images.log"
+	powershellPath          = `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
 )
 
 // struct used to construct `Get-WinEvent (-ProviderName/-LogName) ${logName}` cmd string.
@@ -47,7 +48,7 @@ type winEvt struct {
 
 type cmd struct {
 	path           string
-	args           string
+	args           []string
 	outputFileName string
 	// True when the command produces its own file and doesn't need one
 	// created from stdout.
@@ -60,38 +61,38 @@ type wmiQuery struct {
 	outputFileName string
 }
 
+func (command cmd) buildArgs(outPath string) []string {
+	args := make([]string, len(command.args))
+	for i, arg := range command.args {
+		if command.cmdProducesFile && arg == command.outputFileName {
+			args[i] = outPath
+		} else {
+			args[i] = arg
+		}
+	}
+	return args
+}
+
 func (command cmd) run() (outPath string, err error) {
 	outPath = filepath.Join(tmpFolder, command.outputFileName)
 
-	c := exec.Command(command.path)
-	argString := command.args
+	c := exec.Command(command.path, command.buildArgs(outPath)...)
 
-	if command.cmdProducesFile {
-		// Replace any output file args with that path in a temp folder
-		relPath := command.outputFileName
-		argString = strings.Replace(argString, relPath, outPath, -1)
-	} else {
+	if !command.cmdProducesFile {
 		// If the command doesn't produce a file, we need to construct
 		// one from Stdout and Stderr
-		outFile, err := os.Create(outPath)
-		if err != nil {
-			log.Printf("Error creating file %s: %v", outPath, err)
-			return outPath, err
+		outFile, createErr := os.Create(outPath)
+		if createErr != nil {
+			log.Printf("Error creating file %s: %v", outPath, createErr)
+			return outPath, createErr
 		}
 		defer func() {
-			if cErr := outFile.Close(); err != nil {
+			if cErr := outFile.Close(); cErr != nil && err == nil {
 				err = cErr
 			}
 		}()
 		c.Stdout = outFile
 		c.Stderr = outFile
-	}
-	if command.args != "" {
-		args := strings.Split(argString, " ")
-		for _, arg := range args {
-			// Decode the "%20" to space
-			c.Args = append(c.Args, strings.ReplaceAll(arg, "%20", " "))
-		}
 	}
 	err = c.Run()
 	return
@@ -143,11 +144,11 @@ func runAll(commands []runner, errCh chan error) []string {
 
 func gatherSystemLogs(logs chan logFolder, errs chan error) {
 	var commands = []runner{
-		cmd{`C:\Windows\System32\systeminfo.exe`, "", "systeminfo.txt", false},
-		cmd{`C:\Windows\System32\bcdedit.exe`, "", "bcdedit.txt", false},
-		cmd{`C:\Windows\System32\sc.exe`, "query type=driver", "drivers.txt", false},
-		cmd{`C:\Windows\System32\pnputil.exe`, "/e", "pnputil.txt", false},
-		cmd{`C:\Windows\System32\msinfo32.exe`, "/report msinfo32.txt", "msinfo32.txt", true},
+		cmd{`C:\Windows\System32\systeminfo.exe`, nil, "systeminfo.txt", false},
+		cmd{`C:\Windows\System32\bcdedit.exe`, nil, "bcdedit.txt", false},
+		cmd{`C:\Windows\System32\sc.exe`, []string{"query", "type=driver"}, "drivers.txt", false},
+		cmd{`C:\Windows\System32\pnputil.exe`, []string{"/e"}, "pnputil.txt", false},
+		cmd{`C:\Windows\System32\msinfo32.exe`, []string{"/report", "msinfo32.txt"}, "msinfo32.txt", true},
 		wmiQuery{"Win32_UserAccount", `root\CIMv2`, "users.txt"},
 	}
 
@@ -166,13 +167,13 @@ func gatherDiskLogs(logs chan logFolder, errs chan error) {
 
 func gatherNetworkLogs(logs chan logFolder, errs chan error) {
 	var commands = []runner{
-		cmd{`C:\Windows\System32\nslookup.exe`, "8.8.8.8", "nslookup_dns.txt", false},
-		cmd{`C:\Windows\System32\tracert.exe`, "www.gstatic.com", "tracert_gstatic.txt", false},
-		cmd{`C:\Windows\System32\ping.exe`, "-n 10 8.8.8.8", "ping_dns.txt", false},
-		cmd{`C:\Windows\System32\ping.exe`, "-n 10 www.gstatic.com", "ping_gstatic.txt", false},
-		cmd{`C:\Windows\System32\ipconfig.exe`, "/all", "ipconfig.txt", false},
-		cmd{`C:\Windows\System32\route.exe`, "print", "route.txt", false},
-		cmd{`C:\Windows\System32\netstat.exe`, "-anb", "netstat.txt", false},
+		cmd{`C:\Windows\System32\nslookup.exe`, []string{"8.8.8.8"}, "nslookup_dns.txt", false},
+		cmd{`C:\Windows\System32\tracert.exe`, []string{"www.gstatic.com"}, "tracert_gstatic.txt", false},
+		cmd{`C:\Windows\System32\ping.exe`, []string{"-n", "10", "8.8.8.8"}, "ping_dns.txt", false},
+		cmd{`C:\Windows\System32\ping.exe`, []string{"-n", "10", "www.gstatic.com"}, "ping_gstatic.txt", false},
+		cmd{`C:\Windows\System32\ipconfig.exe`, []string{"/all"}, "ipconfig.txt", false},
+		cmd{`C:\Windows\System32\route.exe`, []string{"print"}, "route.txt", false},
+		cmd{`C:\Windows\System32\netstat.exe`, []string{"-anb"}, "netstat.txt", false},
 		wmiQuery{"MSFT_NetFirewallRule", `root\StandardCimv2`, "firewall.txt"},
 	}
 
@@ -192,24 +193,15 @@ func gatherProgramLogs(logs chan logFolder, errs chan error) {
 // gatherRDPSettings invokes rdp_status.ps1 to collect rdp settings,
 // return rdp_status.txt file path and errors(if any).
 func gatherRDPSettings(logs chan logFolder, errs chan error) {
-	pwshPath, err := exec.LookPath("powershell")
-	if err != nil {
-		errs <- err
-		return
-	}
 	// Get current runtime directory path
-	absDir, err := filepath.Abs(filepath.Dir(os.Args[0]))
+	exePath, err := os.Executable()
 	if err != nil {
 		errs <- err
 		return
 	}
-	rdpScriptFilePath := filepath.Join(absDir, rdpScriptFileName)
-	// As we splits the params by spaces, but the rdp script file path has spaces,
-	// So encode the space to "%20" to keep the file path as a whole, then decode
-	// it back to space later on.
-	rdpScriptFilePath = strings.ReplaceAll(rdpScriptFilePath, " ", "%20")
+	rdpScriptFilePath := filepath.Join(filepath.Dir(exePath), rdpScriptFileName)
 	var commands = []runner{
-		cmd{pwshPath, "-ExecutionPolicy Unrestricted -File " + rdpScriptFilePath, rdpStatusFileName, false},
+		cmd{powershellPath, []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Unrestricted", "-File", rdpScriptFilePath}, rdpStatusFileName, false},
 	}
 
 	logs <- logFolder{"RDP", runAll(commands, errs)}
@@ -250,22 +242,18 @@ func getCommandToConvertEvt(evt winEvt) string {
 	if evt.fromProvider {
 		source = "-ProviderName "
 	}
-	return fmt.Sprintf(cmdStr, source, evt.logName)
+	escapedLogName := strings.ReplaceAll(evt.logName, "'", "''")
+	return fmt.Sprintf(cmdStr, source, escapedLogName)
 }
 
 // getPlainEventLogs generates plain text event logs thru `Get-WinEvent` powershell cmd,
 // return list file paths and errors in error channel.
 func getPlainEventLogs(evts []winEvt, errs chan error) []string {
-	pwshPath, err := exec.LookPath("powershell")
-	if err != nil {
-		errs <- err
-		return []string{}
-	}
 	commands := make([]runner, 0)
 	for _, evt := range evts {
 		commands = append(commands, cmd{
-			path:            pwshPath,
-			args:            getCommandToConvertEvt(evt),
+			path:            powershellPath,
+			args:            []string{"-NoProfile", "-NonInteractive", "-Command", getCommandToConvertEvt(evt)},
 			outputFileName:  evt.logName + ".log",
 			cmdProducesFile: false})
 	}
@@ -280,7 +268,7 @@ func getDockerImagesList(logs chan logFolder, errs chan error) {
 		log.Printf("Docker not installed, couldn't get docker images list.\n")
 	} else {
 		var commands = []runner{
-			cmd{dockerPath, "image list", dockerImageListFileName, false},
+			cmd{dockerPath, []string{"image", "list"}, dockerImageListFileName, false},
 		}
 		dockerImageFilePath = runAll(commands, errs)
 	}
@@ -347,8 +335,8 @@ func gatherKubernetesLogs(logs chan logFolder, errs chan error) {
 }
 
 func gatherTraceLogs(logs chan logFolder, errs chan error) {
-	traceStart := cmd{`C:\Windows\System32\wpr.exe`, "-start CPU -start DiskIO -start FileIO -start Network", "trace.etl", true}
-	traceStop := cmd{`C:\Windows\System32\wpr.exe`, "-stop trace.etl", "trace.etl", true}
+	traceStart := cmd{`C:\Windows\System32\wpr.exe`, []string{"-start", "CPU", "-start", "DiskIO", "-start", "FileIO", "-start", "Network"}, "trace.etl", true}
+	traceStop := cmd{`C:\Windows\System32\wpr.exe`, []string{"-stop", "trace.etl"}, "trace.etl", true}
 
 	if _, err := traceStart.run(); err != nil {
 		errs <- err

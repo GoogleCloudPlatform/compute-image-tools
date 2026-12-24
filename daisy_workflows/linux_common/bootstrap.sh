@@ -45,19 +45,27 @@ GetAccessToken() {
     TOKEN="$token_type_value $access_token_value"
 }
 
+IsSafeGCSPath() {
+    case "/$1/" in
+        "//"|*/../*|*/./*|*//*|*'?'*|*'&'*|*'#'*|*'{'*|*'}'*|*'['*|*']'*|*[[:space:]]*)
+            return 1 ;;
+    esac
+    return 0
+}
+
 GetBucketContent() {
     bucket_name="$1"
     bucket_path="$2"
     token="$3"
     storage_url="https://www.googleapis.com/storage"
 
-    url="$storage_url/v1/b/$bucket_name/o?prefix=$bucket_path"
+    url="$storage_url/v1/b/$bucket_name/o?prefix=$bucket_path&fields=items/name"
 
     logger -p daemon.info "Status: Bucket listing with $bucket_path prefix: $url"
-    response=$(curl -H "Metadata-Flavor: Google" -H "Authorization: $token" -X GET "$url")
+    response=$(curl -g -H "Metadata-Flavor: Google" -H "Authorization: $token" -X GET -- "$url")
 
-    name_attributes=$(echo "$response" | tr "," "\\n" | grep name)
-    bucket_content=$(echo "$name_attributes" | tr " " "\\n" | grep "$bucket_path" | sed -e 's/\"//g')
+    name_attributes=$(echo "$response" | tr "," "\\n" | grep '"name":')
+    bucket_content=$(echo "$name_attributes" | tr " " "\\n" | grep -F -- "$bucket_path" | sed -e 's/\"//g')
 }
 
 SaveBucketFile() {
@@ -71,7 +79,7 @@ SaveBucketFile() {
     [ ! -d "$dir" ] && mkdir -p "$dir"
 
     logger -p daemon.info "Status: Bucket save: $url => $file_dest"
-    curl -H "Metadata-Flavor: Google" -H "Authorization: $token" -X GET "$url" -o "$file_dest"
+    curl -g -H "Metadata-Flavor: Google" -H "Authorization: $token" -X GET -o "$file_dest" -- "$url"
 }
 
 CheckPython3Installation() {
@@ -107,26 +115,52 @@ GetMetadataAttribute "debian_install_google_api_python_client"
 GetMetadataAttribute "debian_install_netaddr_python_module"
 [ "$attribute_value" = "yes" ] && DebianInstallNetaddrPythonLibrary
 
-TOKEN="" && GetAccessToken
-
 DIR="/files" && mkdir -p $DIR
 
-path_stripped=$(echo $files_gcs_dir | sed -r 's#^gs://##')
+case "$files_gcs_dir" in
+    gs://*/*) path_stripped="${files_gcs_dir#gs://}" ;;
+    *) logger -p daemon.err "Error: Invalid files_gcs_dir: $files_gcs_dir"; exit 1 ;;
+esac
 IFS='/' read -r bucket bucket_dir <<EOF
 $path_stripped
 EOF
+bucket_dir="${bucket_dir%/}"
+case "$bucket" in
+    ""|[!a-z0-9]*|*[!a-z0-9._-]*) logger -p daemon.err "Error: Invalid bucket in files_gcs_dir: $files_gcs_dir"; exit 1 ;;
+esac
+if ! IsSafeGCSPath "$bucket_dir" || [ "${bucket_dir#-}" != "$bucket_dir" ]; then
+    logger -p daemon.err "Error: Invalid directory in files_gcs_dir: $files_gcs_dir"
+    exit 1
+fi
 
-bucket_content="" && GetBucketContent "$bucket" "$bucket_dir" "$TOKEN"
+set +x
+TOKEN="" && GetAccessToken
+bucket_content="" && GetBucketContent "$bucket" "$bucket_dir/" "$TOKEN"
 
+set -f
 for file in $bucket_content; do
-    dest_filepath=$(echo $file | sed 's|'"$bucket_dir"'|'"$DIR"'|')
+    case "$file" in
+        */) continue ;;
+        "$bucket_dir"/*) rel_path="${file#"$bucket_dir"/}" ;;
+        *) logger -p daemon.err "Error: GCS object outside prefix: $file"; exit 1 ;;
+    esac
+    if ! IsSafeGCSPath "$rel_path"; then
+        logger -p daemon.err "Error: Invalid path in GCS object: $file"
+        exit 1
+    fi
+    dest_filepath="$DIR/$rel_path"
     SaveBucketFile "$bucket" "$file" "$dest_filepath"
 done
+set +f
+set -x
 
+case "$script" in
+    ""|"."|".."|*/*) logger -p daemon.err "Error: Invalid script name: $script"; exit 1 ;;
+esac
 path_script="$DIR/$script"
 
 logger -p daemon.info "Status: Making script $path_script executable"
-chmod +x "$path_script"
+chmod +x -- "$path_script"
 
 CheckPython3Installation
 

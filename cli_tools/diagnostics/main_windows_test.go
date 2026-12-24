@@ -239,3 +239,26 @@ func TestGatherEventLogs(t *testing.T) {
 		}
 	})
 }
+
+func TestCmdBuildArgs(t *testing.T) {
+	c := cmd{
+		path:            `C:\Windows\System32\msinfo32.exe`,
+		args:            []string{"/report", "msinfo32.txt"},
+		outputFileName:  "msinfo32.txt",
+		cmdProducesFile: true,
+	}
+	outPath := `C:\Users\John Doe\AppData\Local\Temp\msinfo32.txt`
+	got := c.buildArgs(outPath)
+	want := []string{"/report", outPath}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("buildArgs(%q) = %#v; want %#v", outPath, got, want)
+	}
+}
+
+func TestGetCommandToConvertEvt(t *testing.T) {
+	got := getCommandToConvertEvt(winEvt{logName: "App';whoami #", fromProvider: true})
+	want := `Get-WinEvent -ProviderName 'App'';whoami #' | Format-Table -Auto -Wrap`
+	if got != want {
+		t.Errorf("getCommandToConvertEvt() = %q; want %q", got, want)
+	}
+}

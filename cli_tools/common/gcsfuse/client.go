@@ -19,7 +19,10 @@ import (
 	"fmt"
 	"io/ioutil"
 	"os/exec"
+	"regexp"
 )
+
+var validBucketName = regexp.MustCompile(`^[a-z0-9][-_.a-z0-9]*$`)
 
 // Client provides methods for mounting and unmounting FUSE filesystems
 // that are backed by GCS.
@@ -39,11 +42,14 @@ func NewClient() Client {
 type defaultClient struct{}
 
 func (client defaultClient) MountToTemp(ctx context.Context, bucket string) (string, error) {
+	if !validBucketName.MatchString(bucket) {
+		return "", fmt.Errorf("invalid bucket name: %q", bucket)
+	}
 	dir, err := ioutil.TempDir("", bucket)
 	if err != nil {
 		return "", fmt.Errorf("failed to create a destination directory: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "gcsfuse", "--implicit-dirs", bucket, dir)
+	cmd := exec.CommandContext(ctx, "gcsfuse", "--implicit-dirs", "--", bucket, dir)
 	_, err = cmd.Output()
 	if err != nil {
 		return "", err
@@ -52,7 +58,7 @@ func (client defaultClient) MountToTemp(ctx context.Context, bucket string) (str
 }
 
 func (client defaultClient) Unmount(directory string) error {
-	cmd := exec.Command("umount", directory)
+	cmd := exec.Command("umount", "--", directory)
 	_, err := cmd.Output()
 	return err
 }

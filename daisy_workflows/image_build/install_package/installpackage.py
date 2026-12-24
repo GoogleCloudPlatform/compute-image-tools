@@ -11,12 +11,14 @@ from utils.common import _GetMetadataParam
 
 def run(cmd, capture_output=True, check=True, encoding='utf-8'):
   logging.info('Run: %s', cmd)
-  return subprocess.run(cmd.split(), capture_output=capture_output,
+  return subprocess.run(cmd, capture_output=capture_output,
                         check=check, encoding=encoding)
 
 
 def get_mount_disk(image):
   devname = _GetMetadataParam('disks/1/device-name', raise_on_not_found=True)
+  if not devname or '/' in devname or devname in ('.', '..'):
+    raise ValueError(f'Invalid device name: {devname!r}')
   devicepath = f'/dev/disk/by-id/google-{devname}'
   gpt = get_part_type(devicepath) == 'gpt'
 
@@ -36,7 +38,7 @@ def get_mount_disk(image):
 
 
 def get_part_type(device):
-  ret = run(f'blkid -s PTTYPE -o value {device}')
+  ret = run(['blkid', '-s', 'PTTYPE', '-o', 'value', device])
   return ret.stdout.strip()
 
 
@@ -59,8 +61,8 @@ def rebuild_rpm_db(image):
   el_distros = ('rhel-8-6-sap', 'rhel-8-8-sap', 'rhel-8-10-sap')
   if any([x in image for x in el_distros]):
     logging.info('Rebuilding rpm db for %s', image)
-    run('chroot /mnt rm -f  /var/lib/rpm/__db*')
-    run('chroot /mnt rpm --rebuilddb')
+    run(['chroot', '/mnt', 'rm', '-f', '/var/lib/rpm/__db*'])
+    run(['chroot', '/mnt', 'rpm', '--rebuilddb'])
   else:
     logging.info('Image %s is not known to require rpm db rebuild', image)
 
@@ -72,7 +74,7 @@ def install_xfs(image):
   el10_distros = ('rhel-10', 'rocky-linux-10', 'centos-stream-10')
   if any([x in image for x in el10_distros]):
     logging.info('Installing xfsprogs...')
-    run('apt-get install xfsprogs')
+    run(['apt-get', 'install', 'xfsprogs'])
   else:
     logging.info('Not a EL-10 image (%s), skipping xfsprogs install', image)
     return
@@ -97,18 +99,20 @@ def main():
   image = utils.GetMetadataAttribute('image', raise_on_not_found=True)
   package = utils.GetMetadataAttribute('gcs_package_path',
                                        raise_on_not_found=True)
-  package_name = package.split('/')[-1]
+  package_name = os.path.basename(package)
+  if not package_name or package_name in ('.', '..'):
+    raise ValueError(f'Invalid package path: {package!r}')
 
   install_xfs(image)
   mount_disk = get_mount_disk(image)
   logging.info('Mount device %s at /mnt', mount_disk)
-  run(f'mount {mount_disk} /mnt')
+  run(['mount', mount_disk, '/mnt'])
 
   target_path = None
 
   # The rpm utility requires /dev/random to initialize GnuTLS
   logging.info('Mount dev filesystem in chroot')
-  run('mount -o bind /dev /mnt/dev')
+  run(['mount', '-o', 'bind', '/dev', '/mnt/dev'])
 
   # Enable DNS resolution in the chroot, for fetching dependencies. In some
   # cases the symlink to resolv.conf will break, and needs to be unlinked.
@@ -130,26 +134,26 @@ def main():
 
   distribution = get_distro_from_image(image)
   if distribution == 'debian':
-    install_cmd = 'apt install -y '
+    install_cmd = ['apt', 'install', '-y']
   elif distribution == 'enterprise_linux':
-    install_cmd = 'dnf install -y'
+    install_cmd = ['dnf', 'install', '-y']
   # TODO(b/431239519): We're temporarily force installing debian packages
   # for testing on ubuntu images with different versioning scheme.
   # Update this once we have right packages.
   elif distribution == 'ubuntu':
-    install_cmd = 'dpkg -i --force-depends'
+    install_cmd = ['dpkg', '-i', '--force-depends']
   elif distribution == 'sles':
-    install_cmd = 'rpm --force -ivh --nodeps'
+    install_cmd = ['rpm', '--force', '-ivh', '--nodeps']
   else:
     raise Exception('Unknown Linux distribution.')
 
   logging.info('Installing package %s', package_name)
 
   rebuild_rpm_db(image)
-  run(f'chroot /mnt {install_cmd} /tmp/{package_name}')
+  run(['chroot', '/mnt', *install_cmd, f'/tmp/{package_name}'])
   if distribution == 'enterprise_linux':
-    run('chroot /mnt /sbin/setfiles -v -F '
-        '/etc/selinux/targeted/contexts/files/file_contexts /')
+    run(['chroot', '/mnt', '/sbin/setfiles', '-v', '-F',
+         '/etc/selinux/targeted/contexts/files/file_contexts', '/'])
 
   os.remove('/mnt/etc/resolv.conf')
   # Restore resolv.conf if necessary
@@ -163,9 +167,9 @@ def main():
   enable_debug_logging()
 
   # Best effort to unmount prior to shutdown.
-  run('sync', check=False)
-  run('umount /mnt/dev', check=False)
-  run('umount /mnt', check=False)
+  run(['sync'], check=False)
+  run(['umount', '/mnt/dev'], check=False)
+  run(['umount', '/mnt'], check=False)
 
   logging.success('Package %s installed successfully', package_name)
 

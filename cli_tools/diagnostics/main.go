@@ -42,6 +42,32 @@ type logFolder struct {
 	files []string
 }
 
+func addFileToZip(writer *zip.Writer, folderName, path string) (err error) {
+	file, zErr := os.Open(path)
+	if zErr != nil {
+		log.Printf("Error opening file %s for zipping with error %v\n", path, zErr)
+		return errNonFatal
+	}
+	defer func() {
+		if cErr := file.Close(); cErr != nil {
+			err = errNonFatal
+		}
+	}()
+
+	p := fmt.Sprintf("%s/%s", folderName, filepath.Base(path))
+	zf, zErr := writer.Create(p)
+	if zErr != nil {
+		log.Printf("Error saving file %s to zip with error %v\n", path, zErr)
+		return errNonFatal
+	}
+
+	if _, zErr = io.Copy(zf, file); zErr != nil {
+		log.Printf("Error saving contents of file %s with error %v\n", path, zErr)
+		return errNonFatal
+	}
+	return nil
+}
+
 func zipFiles(logs []logFolder, outputPath string) (err error) {
 	newFile, err := os.Create(outputPath)
 	if err != nil {
@@ -60,28 +86,7 @@ func zipFiles(logs []logFolder, outputPath string) (err error) {
 	err = nil
 	for _, folder := range logs {
 		for _, path := range folder.files {
-			file, zErr := os.Open(path)
-			if zErr != nil {
-				log.Printf("Error opening file %s for zipping with error %v\n", path, err)
-				err = errNonFatal
-				continue
-			}
-			defer func() {
-				if cErr := file.Close(); cErr != nil {
-					err = errNonFatal
-				}
-			}()
-
-			p := fmt.Sprintf("%s/%s", folder.name, filepath.Base(path))
-			zf, zErr := writer.Create(p)
-			if zErr != nil {
-				log.Printf("Error saving file %s to zip with error %v\n", path, err)
-				err = errNonFatal
-				continue
-			}
-
-			if _, zErr = io.Copy(zf, file); zErr != nil {
-				log.Printf("Error saving contents of file %s with error %v\n", path, err)
+			if addErr := addFileToZip(writer, folder.name, path); addErr != nil {
 				err = errNonFatal
 			}
 		}
