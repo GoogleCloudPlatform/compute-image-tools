@@ -886,20 +886,27 @@ try {
     'C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\AppxManifest.xml',
     'C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\AppxManifest.xml'
   )
+  $required = 'Microsoft.UI.Xaml.CBS', 'MicrosoftWindows.Client.Core', 'MicrosoftWindows.Client.CBS'
+  $registered = $false
   for ($attempt = 1; $attempt -le 3; $attempt++) {
     foreach ($manifest in $packages) {
       if (Test-Path $manifest) {
         Add-AppxPackage -Register -Path $manifest -DisableDevelopmentMode -ErrorAction SilentlyContinue
       }
     }
-    if (Get-AppxPackage -Name 'MicrosoftWindows.Client.CBS' -ErrorAction SilentlyContinue) {
+    $missing = @($required | Where-Object { -not (Get-AppxPackage -Name $_ -ErrorAction SilentlyContinue) })
+    if ($missing.Count -eq 0) {
+      $registered = $true
       break
     }
-    Start-Sleep -Seconds 1
+    Start-Sleep -Seconds 5
   }
 
-  New-Item -Path $markerPath -Force | Out-Null
-  New-ItemProperty -Path $markerPath -Name 'Completed' -Value 1 -PropertyType DWord -Force | Out-Null
+  # Only mark done when every required package is registered, so a later run retries.
+  if ($registered) {
+    New-Item -Path $markerPath -Force | Out-Null
+    New-ItemProperty -Path $markerPath -Name 'Completed' -Value 1 -PropertyType DWord -Force | Out-Null
+  }
 
   # Restart sihost.exe and explorer.exe in the current user session so the desktop shell
   # re-initializes cleanly with the newly registered XAML packages.
