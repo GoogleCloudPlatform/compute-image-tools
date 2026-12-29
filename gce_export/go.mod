@@ -6,7 +6,7 @@ require (
 	github.com/GoogleCloudPlatform/compute-image-tools/cli_tools v0.0.0
 	github.com/dustin/go-humanize v1.1.0
 	github.com/klauspost/pgzip v1.3.1
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	google.golang.org/api v0.317.0
 )
 
