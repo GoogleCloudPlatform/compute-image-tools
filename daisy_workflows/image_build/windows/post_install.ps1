@@ -871,6 +871,9 @@ try {
   } catch [System.Threading.AbandonedMutexException] {
     $hasHandle = $true
   }
+  if (-not $hasHandle) {
+    exit 0
+  }
 
   Remove-ItemProperty -Path 'HKCU:\Environment' -Name 'UserInitMprLogonScript' -ErrorAction SilentlyContinue
   $markerPath = 'HKCU:\Software\Google\ComputeEngine\XamlRegistration'
@@ -886,7 +889,12 @@ try {
     'C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\AppxManifest.xml',
     'C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\AppxManifest.xml'
   )
-  $required = 'Microsoft.UI.Xaml.CBS', 'MicrosoftWindows.Client.Core', 'MicrosoftWindows.Client.CBS'
+  # Require only the packages whose manifest is on this image.
+  $required = @(@{
+    'Microsoft.UI.Xaml.CBS'        = $packages[0]
+    'MicrosoftWindows.Client.Core' = $packages[1]
+    'MicrosoftWindows.Client.CBS'  = $packages[2]
+  }.GetEnumerator() | Where-Object { Test-Path $_.Value } | ForEach-Object { $_.Key })
   $registered = $false
   for ($attempt = 1; $attempt -le 3; $attempt++) {
     foreach ($manifest in $packages) {
@@ -899,14 +907,17 @@ try {
       $registered = $true
       break
     }
-    Start-Sleep -Seconds 5
+    if ($attempt -lt 3) {
+      Start-Sleep -Seconds 5
+    }
   }
 
-  # Only mark done when every required package is registered, so a later run retries.
-  if ($registered) {
-    New-Item -Path $markerPath -Force | Out-Null
-    New-ItemProperty -Path $markerPath -Name 'Completed' -Value 1 -PropertyType DWord -Force | Out-Null
+  # If anything is still missing, leave the marker unset and the shell alone so a later run retries.
+  if (-not $registered) {
+    exit 0
   }
+  New-Item -Path $markerPath -Force | Out-Null
+  New-ItemProperty -Path $markerPath -Name 'Completed' -Value 1 -PropertyType DWord -Force | Out-Null
 
   # Restart sihost.exe and explorer.exe in the current user session so the desktop shell
   # re-initializes cleanly with the newly registered XAML packages.
