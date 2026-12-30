@@ -4,6 +4,9 @@
   project, the 'environment' variable can be used to publish to 'test', 'prod'
   DeleteAfter is set to 180 days for all environments other than prod where no
   time period is set.
+  SUSPEND_SAFE_FPR requires the page_reporting suspend fix in RHEL 9
+  kernel 5.14.0-741.36.1.el9_9 (RHSA-2026:116455) or newer.
+  Never publish an image with an older kernel using this template.
 */}}
 {
   "Name": "rhel-9-byos-arm64",
@@ -35,7 +38,7 @@
   "ComputeEndpoint": {{$endpoint}},
   "DeleteAfter": {{$delete_after}},
   {{- end}}
-  {{$guest_features := `["UEFI_COMPATIBLE", "GVNIC", "IDPF"]` -}}
+  {{$guest_features := `["UEFI_COMPATIBLE", "GVNIC", "IDPF", "SUSPEND_SAFE_FPR"]` -}}
   {{$time := trimPrefix .publish_version "v"}}
   "Images": [
     {
