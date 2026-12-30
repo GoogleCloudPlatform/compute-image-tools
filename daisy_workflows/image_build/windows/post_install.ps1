@@ -871,6 +871,9 @@ try {
   } catch [System.Threading.AbandonedMutexException] {
     $hasHandle = $true
   }
+  if (-not $hasHandle) {
+    exit 0
+  }
 
   Remove-ItemProperty -Path 'HKCU:\Environment' -Name 'UserInitMprLogonScript' -ErrorAction SilentlyContinue
   $markerPath = 'HKCU:\Software\Google\ComputeEngine\XamlRegistration'
@@ -886,18 +889,33 @@ try {
     'C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\AppxManifest.xml',
     'C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\AppxManifest.xml'
   )
+  # Require only the packages whose manifest is on this image.
+  $required = @(@{
+    'Microsoft.UI.Xaml.CBS'        = $packages[0]
+    'MicrosoftWindows.Client.Core' = $packages[1]
+    'MicrosoftWindows.Client.CBS'  = $packages[2]
+  }.GetEnumerator() | Where-Object { Test-Path $_.Value } | ForEach-Object { $_.Key })
+  $registered = $false
   for ($attempt = 1; $attempt -le 3; $attempt++) {
     foreach ($manifest in $packages) {
       if (Test-Path $manifest) {
         Add-AppxPackage -Register -Path $manifest -DisableDevelopmentMode -ErrorAction SilentlyContinue
       }
     }
-    if (Get-AppxPackage -Name 'MicrosoftWindows.Client.CBS' -ErrorAction SilentlyContinue) {
+    $missing = @($required | Where-Object { -not (Get-AppxPackage -Name $_ -ErrorAction SilentlyContinue) })
+    if ($missing.Count -eq 0) {
+      $registered = $true
       break
     }
-    Start-Sleep -Seconds 1
+    if ($attempt -lt 3) {
+      Start-Sleep -Seconds 5
+    }
   }
 
+  # If anything is still missing, leave the marker unset and the shell alone so a later run retries.
+  if (-not $registered) {
+    exit 0
+  }
   New-Item -Path $markerPath -Force | Out-Null
   New-ItemProperty -Path $markerPath -Name 'Completed' -Value 1 -PropertyType DWord -Force | Out-Null
 
